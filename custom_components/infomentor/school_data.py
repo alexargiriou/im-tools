@@ -180,3 +180,108 @@ def lunch_to_show(menu: Mapping[str, Sequence[Mapping[str, str]]], now: datetime
 		if day_date is not None and day_date >= first and menu[day]:
 			return day, [dict(dish) for dish in menu[day]]
 	return None, []
+
+
+# --- Learning log (Lärlogg) -------------------------------------------------
+# Teachers post the weekly letters ("veckobrev") here, not in the news feed.
+
+SV_MONTHS = {
+	"januari": 1, "februari": 2, "mars": 3, "april": 4, "maj": 5, "juni": 6,
+	"juli": 7, "augusti": 8, "september": 9, "oktober": 10, "november": 11, "december": 12,
+}
+# "den 4 december 2026 klockan 13:18"
+SV_DATETIME_RE = re.compile(
+	r"(\d{1,2})\s+([a-zåäö]+)\s+(\d{4})(?:\D+(\d{1,2})[:.](\d{2}))?", re.IGNORECASE
+)
+LEARNLOG_TEXT_LIMIT = 4000
+
+
+def parse_swedish_datetime(value: Any) -> Optional[datetime]:
+	"""Naive datetime from InfoMentor's "den 4 december 2026 klockan 13:18" (or an ISO string)."""
+	if not value:
+		return None
+	text = str(value).strip()
+	try:
+		return datetime.fromisoformat(text.replace("Z", "+00:00")).replace(tzinfo=None)
+	except ValueError:
+		pass
+	match = SV_DATETIME_RE.search(text)
+	if not match:
+		return None
+	day, month_name, year, hour, minute = match.groups()
+	month = SV_MONTHS.get(month_name.lower())
+	if not month:
+		return None
+	try:
+		return datetime(int(year), month, int(day), int(hour or 0), int(minute or 0))
+	except ValueError:
+		return None
+
+
+def html_to_text(html_text: Any, limit: Optional[int] = None) -> str:
+	"""Readable plain text from post HTML: paragraphs and line breaks kept as newlines."""
+	if not html_text:
+		return ""
+	from html.parser import HTMLParser
+
+	class _Collector(HTMLParser):
+		BREAKS = {"p", "div", "br", "li", "ul", "ol", "h1", "h2", "h3", "h4", "tr"}
+
+		def __init__(self) -> None:
+			super().__init__(convert_charrefs=True)
+			self.parts: List[str] = []
+
+		def handle_starttag(self, tag, attrs):
+			if tag in self.BREAKS:
+				self.parts.append("\n")
+			if tag == "li":
+				self.parts.append("• ")
+
+		def handle_endtag(self, tag):
+			if tag in self.BREAKS:
+				self.parts.append("\n")
+
+		def handle_data(self, data):
+			self.parts.append(data)
+
+	collector = _Collector()
+	collector.feed(str(html_text))
+	collector.close()
+	lines = [" ".join(line.split()) for line in "".join(collector.parts).replace("\xa0", " ").split("\n")]
+	text = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+	if limit and len(text) > limit:
+		text = text[: limit - 1].rstrip() + "…"
+	return text
+
+
+def normalize_learnlogs(entries: Iterable[Mapping[str, Any]]) -> List[Dict[str, Any]]:
+	"""Learning-log posts as plain dicts, de-duplicated by id, newest first."""
+	posts: Dict[str, Dict[str, Any]] = {}
+	for entry in entries or []:
+		if not isinstance(entry, Mapping) or entry.get("id") in (None, ""):
+			continue
+		post_id = str(entry["id"])
+		published = parse_swedish_datetime(entry.get("lastModifiedOn"))
+		posts[post_id] = {
+			"id": post_id,
+			"title": (entry.get("title") or "").strip(),
+			"group": (entry.get("groupName") or "").strip() or None,
+			"subjects": (entry.get("subjectsCoursesDisplayString") or "").strip() or None,
+			"published": published.isoformat() if published else None,
+			"published_text": entry.get("lastModifiedOn"),
+			"text": html_to_text(entry.get("text"), LEARNLOG_TEXT_LIMIT),
+			"attachments": len(entry.get("attachments") or []),
+		}
+	return sorted(
+		posts.values(),
+		key=lambda post: (post["published"] or "", post["id"]),
+		reverse=True,
+	)
+
+
+def new_learnlog_posts(posts: Sequence[Mapping[str, Any]], known_ids: Optional[Iterable[str]]) -> List[Mapping[str, Any]]:
+	"""Posts whose id wasn't seen before; none on the very first fetch (known_ids is None)."""
+	if known_ids is None:
+		return []
+	known = set(known_ids)
+	return [post for post in posts if post.get("id") not in known]

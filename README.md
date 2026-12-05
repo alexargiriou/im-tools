@@ -30,6 +30,7 @@ For each pupil, the integration creates several sensors:
 
 #### Communication Sensors
 - **News**: Count and details of unread school news
+- **Learning Log**: Title of the newest Lärlogg post (where many classes put their weekly letter, "veckobrev"). Attributes: `latest_text` (the whole post as plain text, up to 4,000 characters), `latest_group` (e.g. `2A`, `Fritids`), `latest_published`, `url` and `posts` (the 10 newest). A new post also fires the `infomentor_new_learnlog` event with `pupil_name`, `title`, `group`, `published`, `text` and `url`
 - **Timeline**: Count and details of timeline entries. Some schools have InfoMentor's timeline turned off; then it stays at 0 and the integration only checks again once a day
 
 #### Homework, Events, PE and Lunch
@@ -304,6 +305,23 @@ Advanced automations can also pass `config_entry_id` in the service data to scop
           {% for kid in tomorrow_kids %}
             {{ kid.name }}: {{ kid.tomorrow.summary }}
           {% endfor %}
+```
+
+#### Forward the weekly letter
+
+```yaml
+automation:
+  - alias: "Veckobrev to phone"
+    triggers:
+      - trigger: event
+        event_type: infomentor_new_learnlog
+    actions:
+      - action: notify.mobile_app_your_phone
+        data:
+          title: "{{ trigger.event.data.pupil_name }}: {{ trigger.event.data.title }}"
+          message: "{{ trigger.event.data.text[:1000] }}"
+          data:
+            url: "{{ trigger.event.data.url }}"
 ```
 
 ### Dashboard Cards

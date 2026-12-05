@@ -32,6 +32,7 @@ from .const import (
 	SENSOR_ASSIGNMENTS,
 	SENSOR_NEXT_EVENT,
 	SENSOR_LUNCH,
+	SENSOR_LEARNLOG,
 	CONF_MATEO_UNIT,
 	ATTR_PUPIL_ID,
 	ATTR_PUPIL_NAME,
@@ -102,6 +103,7 @@ async def async_setup_entry(
 					InfoMentorHasPreschoolTodaySensor(coordinator, config_entry, pupil_id),
 					InfoMentorChildTypeSensor(coordinator, config_entry, pupil_id),
 					InfoMentorAssignmentsSensor(coordinator, config_entry, pupil_id),
+					InfoMentorLearnLogSensor(coordinator, config_entry, pupil_id),
 					InfoMentorNextEventSensor(coordinator, config_entry, pupil_id),
 					InfoMentorCheckInOutSensor(coordinator, config_entry, pupil_id, "check_in"),
 					InfoMentorCheckInOutSensor(coordinator, config_entry, pupil_id, "check_out"),
@@ -1333,3 +1335,50 @@ class InfoMentorLunchSensor(InfoMentorSensorBase):
 			"menu": {date: [dish["dish"] for dish in menu[date]] for date in sorted(menu)},
 			"unit": parse_mateo_unit(self.config_entry.options.get(CONF_MATEO_UNIT)),
 		}
+
+
+class InfoMentorLearnLogSensor(InfoMentorPupilSensorBase):
+	"""Latest learning-log (Lärlogg) post, e.g. the class's weekly letter."""
+
+	def __init__(
+		self,
+		coordinator: InfoMentorDataUpdateCoordinator,
+		config_entry: ConfigEntry,
+		pupil_id: str,
+	) -> None:
+		"""Initialise the sensor."""
+		super().__init__(coordinator, config_entry, pupil_id)
+		self._attr_name = f"{self.pupil_name} Learning Log"
+		self._attr_unique_id = f"{config_entry.entry_id}_{SENSOR_LEARNLOG}_{pupil_id}"
+		self._attr_icon = "mdi:email-newsletter"
+
+	@property
+	def native_value(self) -> Optional[str]:
+		"""Title of the newest post (state is capped at 255 characters)."""
+		posts = self.coordinator.get_pupil_learnlog(self.pupil_id)
+		return (posts[0].get("title") or "")[:255] if posts else None
+
+	@property
+	def extra_state_attributes(self) -> Dict[str, Any]:
+		"""Newest post in full, plus a short list of recent ones."""
+		attributes: Dict[str, Any] = {
+			ATTR_PUPIL_ID: self.pupil_id,
+			ATTR_PUPIL_NAME: self.pupil_name,
+			"url": "https://hub.infomentor.se/#/learnlog",
+		}
+		posts = self.coordinator.get_pupil_learnlog(self.pupil_id)
+		if posts:
+			latest = posts[0]
+			attributes.update({
+				"latest_id": latest.get("id"),
+				"latest_title": latest.get("title"),
+				"latest_group": latest.get("group"),
+				"latest_published": latest.get("published"),
+				"latest_text": latest.get("text"),
+				"latest_attachments": latest.get("attachments"),
+			})
+		attributes["posts"] = [
+			{key: post.get(key) for key in ("id", "title", "group", "published")}
+			for post in posts[:10]
+		]
+		return attributes

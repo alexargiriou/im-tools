@@ -44,6 +44,7 @@ SENSOR_DIAGNOSTIC_LOG = "diagnostic_log"
 SENSOR_ASSIGNMENTS = "assignments"
 SENSOR_NEXT_EVENT = "next_event"
 SENSOR_LUNCH = "lunch"
+SENSOR_LEARNLOG = "learnlog"
 
 # Binary sensor types
 BINARY_SENSOR_PE_NEXT_SCHOOL_DAY = "pe_next_school_day"
@@ -80,6 +81,7 @@ ATTR_LATEST_END = "latest_end"
 # Event types
 EVENT_NEW_NEWS = f"{DOMAIN}_new_news"
 EVENT_NEW_TIMELINE = f"{DOMAIN}_new_timeline"
+EVENT_NEW_LEARNLOG = f"{DOMAIN}_new_learnlog"
 EVENT_SCHEDULE_UPDATED = f"{DOMAIN}_schedule_updated"
 EVENT_NEW_NOTIFICATION = f"{DOMAIN}_new_notification"
 

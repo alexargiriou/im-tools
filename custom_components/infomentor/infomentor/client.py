@@ -473,9 +473,22 @@ class InfoMentorClient:
 		"""Raw learning-log posts (newest first) for a pupil."""
 		self._ensure_authenticated()
 		await self._switch_for_app(pupil_id)
-		await self._hub_post_json("/learnlog/learnlog/appData")
-		data = await self._hub_post_json("/learnlog/learnlog/getlearnlogs", {})
-		return data if isinstance(data, list) else []
+		# appData carries the latest posts itself; getlearnlogs sometimes returns fewer,
+		# so merge both (callers de-duplicate by id)
+		app_data = await self._hub_post_json("/learnlog/learnlog/appData")
+		posts: List[Dict[str, Any]] = []
+		if isinstance(app_data, dict) and isinstance(app_data.get("entries"), list):
+			posts.extend(e for e in app_data["entries"] if isinstance(e, dict))
+		try:
+			data = await self._hub_post_json("/learnlog/learnlog/getlearnlogs", {})
+		except (InfoMentorAPIError, InfoMentorDataError) as err:
+			if not posts:
+				raise
+			_LOGGER.debug("getlearnlogs failed, using appData entries only: %s", err)
+			data = []
+		if isinstance(data, list):
+			posts.extend(e for e in data if isinstance(e, dict))
+		return posts
 
 	async def get_tasks(self, pupil_id: Optional[str]) -> Dict[str, Any]:
 		"""Raw task list ({items, totalDue, totalOverdue, ...}) for a pupil.

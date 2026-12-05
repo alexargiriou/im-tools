@@ -20,7 +20,7 @@ from .infomentor.check_in_out import SCHOOL_TIME_ZONE, CheckInOut, school_today
 from .infomentor.exceptions import InfoMentorAppUnavailableError, InfoMentorAuthError, InfoMentorConnectionError
 from .infomentor.models import NewsItem, TimelineEntry, PupilInfo, ScheduleDay, TimetableEntry, TimeRegistrationEntry, InfoMentorNotification
 from .storage import InfoMentorStorage
-from .school_data import normalize_calendar, normalize_tasks, parse_mateo_days, parse_mateo_unit
+from .school_data import new_learnlog_posts, normalize_calendar, normalize_learnlogs, normalize_tasks, parse_mateo_days, parse_mateo_unit
 from .schedule_guard import (
 	SCHEDULE_STATUS_CACHED,
 	SCHEDULE_STATUS_FRESH,
@@ -37,6 +37,7 @@ from .const import (
 	AUTH_BACKOFF_MINUTES,
 	MAX_AUTH_FAILURES_BEFORE_BACKOFF,
 	EVENT_NEW_NOTIFICATION,
+	EVENT_NEW_LEARNLOG,
 	CONF_NOTIFY_SERVICES,
 	CONF_PERSISTENT_NOTIFICATION,
 	CONF_NOTIFICATION_TAP,
@@ -612,6 +613,7 @@ class InfoMentorDataUpdateCoordinator(DataUpdateCoordinator):
 			"schedule_status": SCHEDULE_STATUS_MISSING,
 			"tasks": None,
 			"calendar": [],
+			"learnlog": [],
 		}
 		
 		# Track which data sources succeeded
@@ -673,6 +675,19 @@ class InfoMentorDataUpdateCoordinator(DataUpdateCoordinator):
 			_LOGGER.warning(f"Failed to get calendar for pupil {pupil_id}: {err}")
 			pupil_data["calendar"] = self._previous_pupil_items(pupil_id, "calendar")
 			
+		try:
+			# Learning log (Lärlogg): weekly letters and other class posts
+			learnlog = normalize_learnlogs(await self.client.get_learnlogs(pupil_id))
+			pupil_data["learnlog"] = learnlog
+			self._fire_new_learnlog_events(pupil_id, learnlog)
+		except Exception as err:
+			_LOGGER.debug(f"Failed to get learning log for pupil {pupil_id}: {err}")
+			if self.data and pupil_id in self.data and "learnlog" in self.data[pupil_id]:
+				pupil_data["learnlog"] = self._previous_pupil_items(pupil_id, "learnlog")
+			else:
+				# Never fetched yet: leave it unknown so the first success isn't announced as new posts
+				pupil_data.pop("learnlog", None)
+
 		try:
 			# Get schedule (timetable and time registration)
 			start_date = _local_now().replace(hour=0, minute=0, second=0, microsecond=0)
@@ -748,6 +763,31 @@ class InfoMentorDataUpdateCoordinator(DataUpdateCoordinator):
 		else:
 			return self.hass.async_create_task(coro)
 
+	def _fire_new_learnlog_events(self, pupil_id: str, posts: List[Dict[str, Any]]) -> None:
+		"""Fire infomentor_new_learnlog for posts not seen in the previous update."""
+		known = None
+		if self.data and pupil_id in self.data and "learnlog" in self.data[pupil_id]:
+			known = [post.get("id") for post in self.data[pupil_id].get("learnlog") or []]
+		pupil_name = getattr(self.pupils_info.get(pupil_id), "name", None)
+		for post in reversed(new_learnlog_posts(posts, known)):
+			self.hass.bus.async_fire(EVENT_NEW_LEARNLOG, {
+				"pupil_id": pupil_id,
+				"pupil_name": pupil_name,
+				"post_id": post.get("id"),
+				"title": post.get("title"),
+				"group": post.get("group"),
+				"published": post.get("published"),
+				"text": post.get("text"),
+				"url": "https://hub.infomentor.se/#/learnlog",
+			})
+			_LOGGER.debug("Fired %s for pupil %s post %s", EVENT_NEW_LEARNLOG, pupil_id, post.get("id"))
+
+	def get_pupil_learnlog(self, pupil_id: str) -> List[Dict[str, Any]]:
+		"""Learning-log posts, newest first."""
+		if self.data and pupil_id in self.data:
+			return self.data[pupil_id].get("learnlog") or []
+		return []
+
 	def _previous_pupil_items(self, pupil_id: str, key: str) -> list:
 		"""Return the last known list for a pupil (e.g. news) so a failed fetch doesn't blank it."""
 		if self.data and pupil_id in self.data:
@@ -800,6 +840,9 @@ class InfoMentorDataUpdateCoordinator(DataUpdateCoordinator):
 				"tasks": pupil_data.get("tasks"),
 				"calendar": list(pupil_data.get("calendar") or []),
 			}
+			# Only when cached: a missing key means "never fetched", so old posts aren't announced as new
+			if "learnlog" in pupil_data:
+				deserialized_pupil_data["learnlog"] = list(pupil_data.get("learnlog") or [])
 			
 			# Deserialize pupil info
 			if pupil_data.get("pupil_info"):
